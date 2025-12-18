@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Акваріум — анімація рибки</title>
+  <style>
+    /* Простий адаптивний стиль */
+    html,body{height:100%;margin:0;background:#081826;display:flex;align-items:center;justify-content:center}
+    #canvas{width:100%;height:100vh;display:block}
+    .controls{position:fixed;right:12px;top:12px;background:rgba(255,255,255,0.06);backdrop-filter:blur(6px);padding:8px;border-radius:8px;color:#eaf6ff;font-family:sans-serif;font-size:14px}
+    .controls button{margin:4px 0;padding:6px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);background:transparent;color:inherit;cursor:pointer}
+    .credits{position:fixed;left:12px;bottom:12px;color:#9fc6d9;font-family:sans-serif;font-size:12px}
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+
+  <div class="controls">
+    <div>Керування:</div>
+    <button id="addFish">Додати рибку</button>
+    <button id="addBubble">Додати бульбашку</button>
+    <button id="togglePause">Пауза</button>
+  </div>
+  <div class="credits">Натисніть на канву — рибка попливе до курсору</div>
+
+<script>
+// Акваріум на HTML5 canvas
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+let W = canvas.width = innerWidth;
+let H = canvas.height = innerHeight;
+
+window.addEventListener('resize', () => {
+  W = canvas.width = innerWidth;
+  H = canvas.height = innerHeight;
+  seaweeds.forEach(s=>s.baseY = H - 20);
+});
+
+// Корисні функції
+const rand = (a,b) => a + Math.random()*(b-a);
+const pick = arr => arr[Math.floor(Math.random()*arr.length)];
+
+// Класи: Fish, Bubble, Seaweed
+class Fish {
+  constructor(x,y,size=1){
+    this.x = x !== undefined ? x : rand(0,W);
+    this.y = y !== undefined ? y : rand(H*0.15, H*0.85);
+    this.size = size * rand(0.7,1.2);
+    const speed = rand(0.4,1.6) * (1/this.size);
+    const angle = rand(0, Math.PI*2);
+    this.vx = Math.cos(angle)*speed;
+    this.vy = Math.sin(angle)*speed*0.6;
+    this.color = pick(['#FFB86B','#FF6B6B','#6BCBFF','#7AFFC6','#FFD57E','#C97BFF']);
+    this.tailColor = this.color;
+    this.flip = this.vx < 0; // чи дивиться вліво
+    this.wobble = rand(0, Math.PI*2);
+    this.id = Math.random().toString(36).slice(2,7);
+    this.target = null; // координати куди пливе після кліку
+    this.turnCooldown = 0;
+  }
+  update(dt){
+    // інколи змінюємо напрямок плавно
+    this.wobble += dt * 0.01;
+    if(Math.random() < 0.005 || this.turnCooldown <= 0){
+      // невеликий випадковий маневр
+      const ang = Math.atan2(this.vy, this.vx) + rand(-0.9,0.9);
+      const sp = Math.hypot(this.vx,this.vy);
+      this.vx = Math.cos(ang)*sp;
+      this.vy = Math.sin(ang)*sp*0.8;
+      this.turnCooldown = rand(60, 300);
+    }
+    this.turnCooldown -= 1;
+    // якщо є ціль — рухаємося до неї
+    if(this.target){
+      const dx = this.target.x - this.x;
+      const dy = this.target.y - this.y;
+      const dist = Math.hypot(dx,dy);
+      if(dist > 8){
+        const desiredVx = dx/dist * 1.8;
+        const desiredVy = dy/dist * 1.8;
+        // інтерполяція швидкості
+        this.vx = this.vx*0.96 + desiredVx*0.04;
+        this.vy = this.vy*0.96 + desiredVy*0.04;
+      } else {
+        this.target = null;
+      }
+    }
+
+    this.x += this.vx;
+    this.y += this.vy + Math.sin(this.wobble)*0.3;
+
+    // кордони: відбиваємось або обертаємось
+    if(this.x < -40) { this.x = W + 40; }
+    if(this.x > W + 40) { this.x = -40; }
+    if(this.y < 30) { this.y = 30; this.vy *= -0.6; }
+    if(this.y > H - 30) { this.y = H - 30; this.vy *= -0.6; }
+
+    this.flip = this.vx < 0;
+  }
+  draw(ctx){
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    if(this.flip) ctx.scale(-1,1);
+    ctx.scale(this.size, this.size);
+
+    // тіло
+    ctx.beginPath();
+    ctx.ellipse(0,0,24,14,0,0,Math.PI*2);
+    ctx.fillStyle = this.color;
+    ctx.fill();
+
+    // хвіст
+    ctx.beginPath();
+    ctx.moveTo(-20,0);
+    ctx.lineTo(-34,8);
+    ctx.lineTo(-34,-8);
+    ctx.closePath();
+    ctx.fillStyle = this.tailColor;
+    ctx.fill();
+
+    // око
+    ctx.beginPath();
+    ctx.arc(10,-3,3,0,Math.PI*2);
+    ctx.fillStyle = '#fff'; ctx.fill();
+    ctx.beginPath(); ctx.arc(11,-3,1.4,0,Math.PI*2); ctx.fillStyle='#000'; ctx.fill();
+
+    // смужки або плавники
+    ctx.beginPath();
+    ctx.moveTo(-4, -10);
+    ctx.quadraticCurveTo(4,-6,8,-8);
+    ctx.moveTo(-4, 10);
+    ctx.quadraticCurveTo(4,6,8,8);
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1.5; ctx.stroke();
+
+    ctx.restore();
+  }
+}
+
+class Bubble {
+  constructor(x,y,r){
+    this.x = x !== undefined ? x : rand(40, W-40);
+    this.y = y !== undefined ? y : H + rand(10, 200);
+    this.r = r !== undefined ? r : rand(3, 16);
+    this.vy = rand(0.2, 1.2) * (8/this.r);
+    this.vx = rand(-0.3,0.3);
+    this.alpha = rand(0.25, 0.9);
+    this.popTimer = rand(200,1000);
+  }
+  update(dt){
+    this.x += this.vx;
+    this.y -= this.vy;
+    this.vx *= 0.995;
+    this.popTimer--;
+  }
+  draw(ctx){
+    ctx.beginPath(); ctx.arc(this.x,this.y,this.r,0,Math.PI*2);
+    ctx.fillStyle = `rgba(255,255,255,${0.06*this.alpha})`;
+    ctx.fill();
+    ctx.beginPath(); ctx.arc(this.x- this.r*0.3, this.y - this.r*0.4, this.r*0.35,0,Math.PI*2);
+    ctx.fillStyle = `rgba(255,255,255,${0.9*this.alpha})`;
+    ctx.fill();
+  }
+}
+
+class Seaweed {
+  constructor(x, baseY, height, sway){
+    this.x = x;
+    this.baseY = baseY;
+    this.height = height;
+    this.sway = sway;
+    this.phase = rand(0,Math.PI*2);
+    this.segments = Math.floor(rand(4,8));
+    this.color = `hsl(${rand(120,150)}, 40%, ${rand(22,36)}%)`;
+  }
+  update(dt){
+    this.phase += dt*0.002 * (0.5 + Math.random()*0.5);
+  }
+  draw(ctx){
+    ctx.save();
+    ctx.beginPath();
+    let x = this.x;
+    let y = this.baseY;
+    ctx.moveTo(x,y);
+    for(let i=0;i<this.segments;i++){
+      const t = i/this.segments;
+      const nx = this.x + Math.sin(this.phase + t*3.5)*this.sway*(1 - t);
+      const ny = this.baseY - t*this.height;
+      ctx.quadraticCurveTo((x+nx)/2,(y+ny)/2, nx,ny);
+      x = nx; y = ny;
+    }
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = this.color;
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+// сцена
+const fishes = [];
+const bubbles = [];
+const seaweeds = [];
+let paused = false;
+
+// ініціалізація декорацій
+for(let i=0;i<16;i++){
+  const x = i/(16-1)*W;
+  seaweeds.push(new Seaweed(x + rand(-30,30), H-20, rand(H*0.12, H*0.28), rand(12,46)));
+}
+
+// добавляємо стартових риб
+for(let i=0;i<8;i++) fishes.push(new Fish());
+// початкові бульбашки
+for(let i=0;i<18;i++) bubbles.push(new Bubble(rand(40, W-40), rand(80, H+200), rand(4, 18)));
+
+// рендер
+let last = performance.now();
+function loop(now){
+  const dt = now - last; last = now;
+  if(!paused){
+    update(dt);
+    render();
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+function update(dt){
+  // оновлюємо морські рослини
+  seaweeds.forEach(s=>s.update(dt));
+  // риби
+  fishes.forEach(f=>f.update(dt));
+  // бульбашки
+  for(let i=bubbles.length-1;i>=0;i--){
+    const b = bubbles[i]; b.update(dt);
+    if(b.y < -30 || b.popTimer <= 0) bubbles.splice(i,1);
+  }
+  // іноді додаємо бульбашки автоматично
+  if(Math.random() < 0.06) bubbles.push(new Bubble(rand(40,W-40), H + rand(10,100), rand(3,12)));
+}
+
+function render(){
+  // фон — градієнт як вода
+  const g = ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#0a3040');
+  g.addColorStop(0.5,'#06344a');
+  g.addColorStop(1,'#04242b');
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+  // світловий промінь зверху
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const lg = ctx.createRadialGradient(W*0.3, -H*0.2, 10, W*0.3, H*0.2, H*0.9);
+  lg.addColorStop(0, 'rgba(255,255,255,0.06)');
+  lg.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = lg; ctx.fillRect(0,0,W,H);
+  ctx.restore();
+
+  // далі морські рослини (задній план)
+  seaweeds.forEach(s=>s.draw(ctx));
+
+  // бульбашки
+  bubbles.forEach(b=>b.draw(ctx));
+
+  // риби
+  fishes.forEach(f=>f.draw(ctx));
+
+  // передній план — пару рослин з більшою деталізацією
+  for(let i=0;i<4;i++){
+    const s = seaweeds[Math.floor(i*seaweeds.length/4)];
+    s.draw(ctx);
+  }
+}
+
+// події користувача
+canvas.addEventListener('click', (e)=>{
+  const rect = canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  // найближча рибка попливе до точки
+  let nearest = null; let best = Infinity;
+  for(const f of fishes){
+    const d = Math.hypot(f.x-x,f.y-y);
+    if(d < best){ best = d; nearest = f; }
+  }
+  if(nearest && best < 250){ nearest.target = {x,y}; }
+  else fishes.push(new Fish(x,y, rand(0.6,1.1)));
+});
+
+// Кнопки управління
+document.getElementById('addFish').addEventListener('click', ()=> fishes.push(new Fish()));
+document.getElementById('addBubble').addEventListener('click', ()=> bubbles.push(new Bubble()));
+document.getElementById('togglePause').addEventListener('click', (e)=>{ paused = !paused; e.target.textContent = paused ? 'Продовжити' : 'Пауза'; });
+
+// Доступні гарні фішки: натисніть і перетягуйте мишкою щоб додатково керувати рибкою
+let draggingFish = null;
+canvas.addEventListener('mousedown', (e)=>{
+  const rect = canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  for(const f of fishes){
+    if(Math.hypot(f.x-x,f.y-y) < 40){ draggingFish = f; break; }
+  }
+});
+canvas.addEventListener('mouseup', ()=>{ draggingFish = null; });
+canvas.addEventListener('mousemove', (e)=>{
+  if(!draggingFish) return;
+  const rect = canvas.getBoundingClientRect();
+  draggingFish.x = e.clientX - rect.left;
+  draggingFish.y = e.clientY - rect.top;
+  // коли тягнемо — рибка рухається прямо за курсором
+  draggingFish.vx = 0; draggingFish.vy = 0;
+});
+
+</script>
+</body>
+</html>
